@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Best Tab Renamer",
-  "version": "0.1.0",
+  "version": "1.0",
   "description": "Rename browser tabs by URL or original title and set favicon to an emoji.",
   "permissions": ["storage", "tabs", "activeTab", "scripting"],
   "host_permissions": ["<all_urls>"],

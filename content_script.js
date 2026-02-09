@@ -59,6 +59,13 @@
   chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     try{
       if(msg && msg.action === 'rename'){
+        // If this rename came from the service worker's active rename storage, set metadata FIRST
+        // (renameTab triggers MutationObserver synchronously, so state must be set before title change)
+        if(msg.fromActiveRename){
+          window.__tabRenamer.hasActiveRename = true;
+          if(msg.ruleId) window.__tabRenamer.appliedRuleId = msg.ruleId;
+          if(msg.ruleMatch) window.__tabRenamer.appliedRuleMatch = msg.ruleMatch;
+        }
         if(msg.name) {
           // keep desired name so we continue to enforce it
           window.__tabRenamer.desiredName = msg.name;
@@ -86,7 +93,12 @@
         window.__tabRenamer.desiredName = null;
         window.__tabRenamer.desiredEmoji = null;
         window.__tabRenamer.locked = false;
+        window.__tabRenamer.appliedRuleId = null;
+        window.__tabRenamer.appliedRuleMatch = null;
+        window.__tabRenamer.hasActiveRename = false;
         window.__tabRenamer.postLoadCheckDone = true; // prevent re-running rule check after restore
+        // Clear the active rename in the service worker
+        try{ chrome.runtime.sendMessage({action:'clearActiveRename'}); }catch(e){}
         
         // Restore title: use provided original or fall back to stored original
         if(msg.restoreTitle){ 
@@ -106,8 +118,7 @@
             if(!s){ s = document.createElement('link'); s.rel = 'shortcut icon'; document.head.appendChild(s); }
             s.href = msg.faviconHref;
             window.__tabRenamer.originalFavicon = msg.faviconHref;
-            console.log('content_script: restored favicon to', msg.faviconHref);
-          }catch(e){ console.error('set favicon href failed', e); }
+          }catch(e){}
         } else if(window.__tabRenamer.originalFavicon){
           try{
             const orig = window.__tabRenamer.originalFavicon;
@@ -115,11 +126,8 @@
             if(link) link.href = orig;
             let s = document.querySelector("link[rel='shortcut icon']");
             if(s) s.href = orig;
-            console.log('content_script: restored favicon from stored original');
-          }catch(e){ console.error('favicon restore failed', e); }
+          }catch(e){}
         }
-        
-        console.log('content_script: restore complete, title now:', document.title);
         sendResponse({ok:true});
       } else if(msg && msg.action === 'getFavicon'){
         try{
@@ -152,47 +160,20 @@
     return true;
   });
 
-  // Helper to decode HTML entities (for safe comparison of titles with special chars)
-  function decodeHtmlEntity(str){
-    if(!str) return str;
-    const textarea = document.createElement('textarea');
-    textarea.innerHTML = str;
-    return textarea.value;
-  }
-
   // Enforce persisted rename even if page mutates its title after load
   async function loadAndEnforcePersistedRename(){
-    try{
-      // First, migrate rules from sync to local if local is empty
-      const local = await chrome.storage.local.get({rules:[]});
-      let rules = local.rules || [];
-      
-      if(rules.length === 0){
-        // Try to migrate from old sync storage if local is empty
-        try{
-          const sync = await chrome.storage.sync.get({rules:[]});
-          if(sync.rules && sync.rules.length > 0){
-            console.log('content_script: migrating', sync.rules.length, 'rules from sync to local storage');
-            // Decode HTML entities in migrated rules
-            sync.rules = sync.rules.map(r => ({
-              ...r,
-              match: decodeHtmlEntity(r.match || '')
-            }));
-            await chrome.storage.local.set({rules: sync.rules});
-            rules = sync.rules;
-          }
-        }catch(e){
-          // Sync storage might not be available, continue with empty rules
-        }
+    // If we already have an active rename from the service worker, don't re-check rules
+    if(window.__tabRenamer.hasActiveRename && window.__tabRenamer.desiredName){
+      // Just enforce the desired name
+      if(document.title !== window.__tabRenamer.desiredName){
+        renameTab(window.__tabRenamer.desiredName);
+        if(window.__tabRenamer.desiredEmoji) setFaviconEmoji(window.__tabRenamer.desiredEmoji);
       }
-      
-      // Decode HTML entities in all rules for safe comparison
-      rules = rules.map(r => ({
-        ...r,
-        match: decodeHtmlEntity(r.match || '')
-      }));
-      
-      console.log('content_script: loadAndEnforcePersistedRename - loaded', rules.length, 'rules, page title=', document.title);
+      return;
+    }
+    try{
+      const s = await chrome.storage.local.get({rules:[]});
+      const rules = s.rules || [];
       let matched = null;
 
       // Helper: normalize URL for matching (strip protocol, lowercase)
@@ -226,45 +207,46 @@
         for(const r of rules.filter(rr => rr.source === 'title')){
           // ignore legacy rules with empty match and no anchor
           if(!r.match && !r.anchor) continue;
-          
-          // Normalize both strings: decode entities and lowercase for comparison
-          const decodedMatch = decodeHtmlEntity(r.match || '').toLowerCase();
-          const decodedTitle = decodeHtmlEntity(document.title || '').toLowerCase();
-          
-          const titleMatches = r.match && document.title && (r.exact ? decodedTitle === decodedMatch : decodedTitle.includes(decodedMatch));
+          const titleMatches = r.match && document.title && (r.exact ? document.title.toLowerCase() === r.match.toLowerCase() : document.title.toLowerCase().includes(r.match.toLowerCase()));
           const anchorMatches = !r.match && r.anchor && location.href && location.href.startsWith(r.anchor);
-          if(titleMatches || anchorMatches){ 
-            matched = r; 
-            console.log('content_script: matched title rule', r.id || '(no-id)', 'exact=', !!r.exact, 'match=', r.match, 'title=', document.title);
-            break; 
-          }else if(r.match){
-            // Debug: log when title rule doesn't match
-            console.debug('content_script: title rule NOT matched', {
-              ruleMatch: r.match,
-              decodedMatch: decodedMatch,
-              pageTitle: document.title,
-              decodedTitle: decodedTitle,
-              exact: !!r.exact,
-              includes: decodedTitle.includes(decodedMatch)
-            });
-          }
+          if(titleMatches || anchorMatches){ matched = r; break; }
         }
       }
 
       if(matched){
-        console.log('content_script: applying matched rule', matched.id || matched, 'locked=', !!matched.locked, 'rename=', matched.rename);
         window.__tabRenamer.desiredName = matched.rename;
         window.__tabRenamer.desiredEmoji = matched.emoji;
-        window.__tabRenamer.appliedRuleId = matched.id; // Store the ID of the rule that was applied
-        window.__tabRenamer.appliedRuleMatch = matched.match; // Also store the match value for reference
+        window.__tabRenamer.appliedRuleId = matched.id;
+        window.__tabRenamer.appliedRuleMatch = matched.match;
+        window.__tabRenamer.hasActiveRename = true;
         if(document.title !== matched.rename){ renameTab(matched.rename); }
-        if(matched.emoji){ console.log('content_script: setting favicon emoji', matched.emoji); setFaviconEmoji(matched.emoji); }
-        // If rule is locked, notify service worker to set the per-tab lock immediately
+        if(matched.emoji){ setFaviconEmoji(matched.emoji); }
+        // If rule is locked (persistent), persist the rename so it survives navigations
         if(matched.locked){
-          try{ chrome.runtime.sendMessage({action:'setLock', tabId: undefined, name: matched.rename, emoji: matched.emoji || ''}); }catch(e){}
+          try{ chrome.runtime.sendMessage({action:'setActiveRename', name: matched.rename, emoji: matched.emoji || '', ruleId: matched.id || '', ruleMatch: matched.match || ''}); }catch(e){}
+          try{ chrome.runtime.sendMessage({action:'setLock', name: matched.rename, emoji: matched.emoji || ''}); }catch(e){}
         }
         // mark that we've done a successful post-load check so we don't re-run unnecessarily
         window.__tabRenamer.postLoadCheckDone = true;
+      } else {
+        // No rule matched — check if the service worker has an active rename for this tab
+        // (handles persistence across navigations where the new page doesn't match the original rule)
+        try{
+          const resp = await chrome.runtime.sendMessage({action:'getActiveRename'});
+          if(resp && resp.ok && resp.activeRename && resp.activeRename.name){
+            const active = resp.activeRename;
+            window.__tabRenamer.desiredName = active.name;
+            window.__tabRenamer.hasActiveRename = true;
+            if(active.emoji){ window.__tabRenamer.desiredEmoji = active.emoji; }
+            if(active.ruleId){ window.__tabRenamer.appliedRuleId = active.ruleId; }
+            if(active.ruleMatch){ window.__tabRenamer.appliedRuleMatch = active.ruleMatch; }
+            if(document.title !== active.name){ renameTab(active.name); }
+            if(active.emoji){ setFaviconEmoji(active.emoji); }
+            window.__tabRenamer.postLoadCheckDone = true;
+          }
+        }catch(e){
+          console.debug('content_script: getActiveRename failed (expected on first load)', e.message);
+        }
       }
     }catch(e){ console.error('loadAndEnforcePersistedRename failed', e); }
   }
@@ -275,18 +257,14 @@
     function check(){
       if(document.title !== last){
         last = document.title;
-        console.log('content_script: title changed to', document.title);
-        
         if(window.__tabRenamer && window.__tabRenamer.desiredName && document.title !== window.__tabRenamer.desiredName){
           // Page changed title but we have a desired name — enforce it
           renameTab(window.__tabRenamer.desiredName);
           if(window.__tabRenamer.desiredEmoji) setFaviconEmoji(window.__tabRenamer.desiredEmoji);
           last = document.title;
-        } else {
-          // Title changed and we don't have a desired name yet, or we want to re-check rules
-          // Re-run rule matching in case the new title now matches a rule
-          console.log('content_script: re-checking rules after title change');
-          try{ loadAndEnforcePersistedRename(); }catch(e){ console.error('title change re-check failed', e); }
+        } else if(!window.__tabRenamer.desiredName && !window.__tabRenamer.hasActiveRename){
+          // Title changed and we don't have a desired name or active rename — re-check rules
+          try{ loadAndEnforcePersistedRename(); }catch(e){}
         }
       }
     }
@@ -305,8 +283,7 @@
   // Also perform one delayed post-load check (covers pages that set title shortly after load)
   setTimeout(()=>{
     if(!window.__tabRenamer.postLoadCheckDone){
-      console.log('content_script: delayed post-load rule check');
-      try{ loadAndEnforcePersistedRename(); }catch(e){ /* ignore */ }
+      try{ loadAndEnforcePersistedRename(); }catch(e){}
       window.__tabRenamer.postLoadCheckDone = true;
     }
   }, 1200);

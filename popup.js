@@ -1,13 +1,5 @@
 function $(id){return document.getElementById(id)}
 
-// Helper to decode HTML entities
-function decodeHtmlEntity(str){
-  if(!str) return str;
-  const textarea = document.createElement('textarea');
-  textarea.innerHTML = str;
-  return textarea.value;
-}
-
 async function getCurrentTab(){
   const tabs = await chrome.tabs.query({active:true,currentWindow:true});
   return tabs[0];
@@ -98,7 +90,7 @@ window.addEventListener('DOMContentLoaded', async ()=>{
   // Declare matchedRule early so it's accessible to updateMatchField() and event listeners
   let matchedRule = null;
   let matchedRuleId = null;
-  
+
   // Initialize match field based on source
   function updateMatchField(){
     if($('source').value === 'title'){
@@ -162,43 +154,37 @@ window.addEventListener('DOMContentLoaded', async ()=>{
     try{
       const resp = await chrome.tabs.sendMessage(tab.id, {action:'getAppliedRuleId'});
       if(resp && resp.ruleId){
-        // Find the rule by ID
         matchedRule = rules.find(r => r.id === resp.ruleId);
-        if(matchedRule){
-          console.log('popup: found rule by applied ID', resp.ruleId);
-        }
       }
-    }catch(e){
-      // Content script might not be injected yet, fall through to rule matching
+    }catch(e){}
+    
+    // If content script didn't have the rule ID yet, check the service worker's activeRenames storage directly
+    if(!matchedRule){
+      try{
+        const arResp = await chrome.runtime.sendMessage({action:'getActiveRename', tabId: tab.id});
+        if(arResp && arResp.ok && arResp.activeRename && arResp.activeRename.ruleId){
+          matchedRule = rules.find(r => r.id === arResp.activeRename.ruleId);
+        }
+      }catch(e){}
     }
     
     // If no applied rule found, try matching rules the traditional way
     if(!matchedRule){
       for(const r of rules){
-        // Decode HTML entities in stored match value
-        const decodedMatch = decodeHtmlEntity(r.match || '');
-        
-        if(r.source === 'url' && tab.url && tab.url.toLowerCase().includes(decodedMatch.toLowerCase())){ 
-          matchedRule = r; 
-          break; 
-        }
+        if(r.source === 'url' && tab.url && tab.url.toLowerCase().includes(r.match.toLowerCase())){ matchedRule = r; break; }
         if(r.source === 'title'){
-          // Try matching against both original title (before rename) and current title (after page update)
-          const decodedOrigTitle = decodeHtmlEntity(originalPageTitle || '');
-          const decodedCurrTitle = decodeHtmlEntity(tab.title || '');
-          const origTitleMatches = decodedMatch && decodedOrigTitle && (r.exact ? decodedOrigTitle.toLowerCase() === decodedMatch.toLowerCase() : decodedOrigTitle.toLowerCase().includes(decodedMatch.toLowerCase()));
-          const currTitleMatches = decodedMatch && decodedCurrTitle && (r.exact ? decodedCurrTitle.toLowerCase() === decodedMatch.toLowerCase() : decodedCurrTitle.toLowerCase().includes(decodedMatch.toLowerCase()));
-          const anchorMatches = !decodedMatch && r.anchor && tab.url && tab.url.startsWith(r.anchor);
-          if(origTitleMatches || currTitleMatches || anchorMatches){ matchedRule = r; break; }
+          const titleMatches = r.match && originalPageTitle && (r.exact ? originalPageTitle.toLowerCase() === r.match.toLowerCase() : originalPageTitle.toLowerCase().includes(r.match.toLowerCase()));
+          const anchorMatches = !r.match && r.anchor && tab.url && tab.url.startsWith(r.anchor);
+          if(titleMatches || anchorMatches){ matchedRule = r; break; }
         }
       }
     }
     
     if(matchedRule){
-      matchedRuleId = matchedRule.id; // Remember which rule matched so we can update it
+      matchedRuleId = matchedRule.id;
       $('source').value = matchedRule.source || 'url';
-      matchEl.value = matchedRule.match || ''; // Show the actual match value from the rule
-      $('originalTitle').value = matchedRule.match || ''; // Store the match value as original title
+      matchEl.value = matchedRule.match || '';
+      $('originalTitle').value = matchedRule.match || '';
       newtitleEl.value = matchedRule.rename || '';
       if (exactMatchEl) exactMatchEl.checked = !!matchedRule.exact;
       if (lockedEl) lockedEl.checked = !!matchedRule.locked;
@@ -406,11 +392,10 @@ window.addEventListener('DOMContentLoaded', async ()=>{
 
       if(matched){
         if(t.title !== matched.rename){
-          console.log('popup: reapplying rule for', t.url, matched);
-          try{ await applyToTab(t, {action:'rename', name: matched.rename, emoji: matched.emoji, updateFavicon: !!matched.emoji}); }catch(e){ console.error('popup reapply failed', e); }
+          try{ await applyToTab(t, {action:'rename', name: matched.rename, emoji: matched.emoji, updateFavicon: !!matched.emoji}); }catch(e){}
         }
       }
-    }catch(e){ console.error('ensureReapply failed', e); }
+    }catch(e){}
   }
   await ensureReapply();
 
@@ -437,12 +422,6 @@ window.addEventListener('DOMContentLoaded', async ()=>{
         const rules = s.rules || [];
         // match value based on source - use the match field value (user can edit it)
         let matchVal = matchEl.value.trim();
-        
-        // Decode HTML entities that might have been in the page title
-        const textarea = document.createElement('textarea');
-        textarea.innerHTML = matchVal;
-        matchVal = textarea.value;
-        
         let anchorVal = '';
         if($('source').value === 'title'){
           try{ const u = new URL(tab.url); anchorVal = u.origin; }catch(e){ anchorVal = tab.url || ''; }
@@ -517,7 +496,6 @@ window.addEventListener('DOMContentLoaded', async ()=>{
             rules.push(newRule);
           }
           await chrome.storage.local.set({rules});
-          console.log('popup: saved rule with match=', matchVal, 'source=', $('source').value, 'title=', tab.title);
           $('info').textContent = 'Renamed & rule saved ✅';
           // notify background to reapply rules immediately
           chrome.runtime.sendMessage({action:'applyRulesToAll'});
@@ -556,7 +534,6 @@ window.addEventListener('DOMContentLoaded', async ()=>{
       if(matchedRuleId){
         const newRules = rules.filter(r => r.id !== matchedRuleId);
         await chrome.storage.local.set({rules: newRules});
-        console.log('restore: deleted rule with ID:', matchedRuleId, 'remaining:', newRules.length);
       }
 
       // send restore to content script
@@ -586,8 +563,9 @@ window.addEventListener('DOMContentLoaded', async ()=>{
       $('info').textContent = 'Restored and rule removed ↺';
       // notify background to reapply rules
       chrome.runtime.sendMessage({action:'applyRulesToAll'});
-      // clear any per-tab lock for this tab
+      // clear any per-tab lock and active rename for this tab
       try{ chrome.runtime.sendMessage({action:'clearLock', tabId: tab.id}); }catch(e){}
+      try{ chrome.runtime.sendMessage({action:'clearActiveRename', tabId: tab.id}); }catch(e){}
     }catch(e){ console.error('restore failed:', e); $('info').textContent = 'Restore failed ❌'; }
   });
 
