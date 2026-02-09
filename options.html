@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tab Renamer — Rules</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="container">
+    <h2>Rules ⚙️</h2>
+    <p class="muted">Create rules that rename tabs when the <strong>URL</strong> or <strong>Title</strong> matches the pattern. Use <strong>Exact</strong> for whole-title match; uncheck for substring match.</p>
+
+<table class="rules-table">
+      <thead>
+        <tr>
+          <th class="col-match">Match</th>
+          <th class="col-source">Source</th>
+          <th class="col-rename">Rename</th>
+          <th class="col-emoji">Emoji</th>
+          <th class="col-exact">Exact</th>
+          <th class="col-lock">Persistent</th>
+          <th class="col-action">Action</th>
+        </tr>
+      </thead>
+      <tbody id="rules"></tbody>
+    </table>
+
+    <div class="row actions">
+      <button id="addRule">Add Rule ➕</button>
+      <button id="save">Save ✅</button>
+      <button id="export">Export</button>
+      <button id="import">Import</button>
+    </div>
+
+    <hr />
+    <div class="muted">Rule fields: <em>Match</em>, <em>Source</em> (title or URL), <em>Rename</em> (text to set as tab title).</div>
+
+    <!-- Emoji Picker Modal -->
+    <div id="emojiPicker" class="emoji-picker hidden" role="dialog" aria-modal="true" aria-label="Emoji picker">
+      <div style="margin-bottom:6px">
+        <input id="pickerSearch" placeholder="Search emojis" aria-label="Search emojis" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px" />
+      </div>
+      <div class="picker-header" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+        <select id="pickerCategorySelect" class="picker-category-select" aria-label="Filter category">
+          <option value="">All</option>
+        </select>
+        <button id="pickerClose" class="close">✕</button>
+      </div>
+      <div id="pickerGrid" class="picker-grid" role="list"></div>
+    </div>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>

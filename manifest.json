@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "Best Tab Renamer",
+  "version": "0.1.0",
+  "description": "Rename browser tabs by URL or original title and set favicon to an emoji.",
+  "permissions": ["storage", "tabs", "activeTab", "scripting"],
+  "host_permissions": ["<all_urls>"],
+  "icons": {
+      "16": "icons/icon16.png",
+      "24": "icons/icon24.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+  },
+  "background": { "service_worker": "service_worker.js" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Tab Renamer",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "24": "icons/icon24.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content_script.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

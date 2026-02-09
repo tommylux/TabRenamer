@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tab Renamer</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <h2>Tab Renamer ⚙️</h2>
+    <div id="matchStatus" class="match-status hidden"></div>
+
+    <div class="row">
+      <label>Rename source</label>
+      <select id="source">
+        <option value="url">URL</option>
+        <option value="title">Title</option>
+      </select>
+    </div>
+
+    <div class="row">
+      <label>Match</label>
+      <input id="match" placeholder="Match value" />
+      <input id="originalTitle" type="hidden" />
+    </div>
+
+    <div class="row">
+      <label>New Title</label>
+      <input id="newtitle" placeholder="Type the new title" />
+    </div>
+
+    <div class="row inline">
+      <label>Favicon</label>
+      <div class="emoji-inline">
+        <div id="faviconPreview" class="favicon-preview" title="Click to select emoji for favicon"></div>
+        <button id="clearFavicon" class="clear-favicon" title="Clear custom favicon">×</button>
+        <div id="emojiControls" class="inline-controls">
+          <input id="emojiInput" class="emoji-input" aria-label="Emoji input" placeholder="" maxlength="4" />
+          <div id="emojiHint" class="emoji-hint">Click favicon to pick emoji</div>
+        </div>
+      </div>
+    </div>
+
+    <table class="controls-table">
+      <tr class="checkbox-row">
+        <td class="checkbox-cell"><input type="checkbox" id="exactMatch" checked /></td>
+        <td class="label-cell">Exact match</td>
+      </tr>
+      <tr class="checkbox-row">
+        <td class="checkbox-cell"><input type="checkbox" id="locked" /></td>
+        <td class="label-cell">Persist this title on page changes</td>
+      </tr>
+    </table>
+
+    <!-- Emoji Picker Modal -->
+    <div id="emojiPicker" class="emoji-picker hidden" role="dialog" aria-modal="true" aria-label="Emoji picker">
+      <div style="margin-bottom:6px">
+        <input id="pickerSearch" placeholder="Search emojis" aria-label="Search emojis" style="width:100%;padding:6px;border:1px solid #ddd;border-radius:6px" />
+      </div>
+      <div class="picker-header" style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+        <select id="pickerCategorySelect" class="picker-category-select" aria-label="Filter category">
+          <option value="">All</option>
+        </select>
+        <button id="pickerClose" class="close">✕</button>
+      </div>
+      <div id="pickerGrid" class="picker-grid" role="list"></div>
+    </div>
+
+    <div class="buttons">
+      <button id="applyTab"><span>Apply</span><span>✅</span></button>
+      <button id="restore"><span>Restore</span><span>↺</span></button>
+      <button id="manageRules"><span>Manage rules</span><span>⚙️</span></button>
+    </div>
+
+    <hr />
+    <div id="info" class="info"></div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
